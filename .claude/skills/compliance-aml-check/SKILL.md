@@ -1,11 +1,28 @@
 ---
 name: compliance-aml-check
-description: Verifica compliance AML di un cambiamento di codice del LipariBank Spring. Da attivare automaticamente quando il task riguarda movimento di denaro, audit, transazioni, segnalazioni operazioni sospette (SOS), PEP, watchlist, o quando l'utente cita esplicitamente AML / antiriciclaggio / compliance bancaria.
+description: >
+  Verifica compliance normativa AML (antiriciclaggio) di un diff/PR o di file di codice
+  del LipariBank Spring che toccano movimento di denaro, screening PEP/watchlist, o
+  segnalazioni UIF. Attivala automaticamente quando l'utente chiede una review o
+  validazione di codice su questi temi, o cita esplicitamente AML / antiriciclaggio /
+  compliance bancaria / SOS / PEP / watchlist. Non attivarla per domande generiche
+  sull'AML o per scrivere codice ex novo senza una richiesta di verifica — in quel caso
+  rispondi direttamente, poi eventualmente proponi di lanciare questa skill sul risultato.
+  Copre gli obblighi normativi specifici (soglie di segnalazione, PEP, sanzioni, SOS a
+  UIF); per problemi di qualità/sicurezza generici del codice bancario (transazionalità,
+  idempotency tecnica su retry, N+1, JWT) preferisci invece il reviewer generalista di
+  dominio banking — le due skill possono essere invocate insieme se la richiesta copre
+  entrambi gli ambiti.
 ---
 
 # Compliance AML Check — LipariBank
 
 Skill **read-only**: analizza il diff o i file indicati e produce una tabella di findings. Non modifica codice.
+
+Prima di segnalare l'assenza di un controllo (es. "nessuno screening PEP"), verifica
+leggendo il contesto reale del metodo — non basarti solo su un match/non-match testuale
+di un nome di metodo. Il controllo potrebbe esistere con un nome diverso, essere
+delegato a una classe helper, o essere presente ma dentro codice commentato/di test.
 
 ## Output Format
 
@@ -21,6 +38,15 @@ Riporta i findings in questa tabella:
 - `LOW` — best practice non rispettata
 
 Se non ci sono findings: **"Nessuna violazione AML rilevata."**
+
+Nella colonna "Riferimento normativo", cita **esclusivamente** i riferimenti
+esplicitamente indicati nei controlli di questo documento (es. Direttiva UE 2018/843
+Art. 20, D.Lgs. 231/2007 Art. 35). Se il controllo violato non ha un riferimento
+normativo scritto qui sotto, scrivi "policy interna LipariBank" — non inventare mai
+articoli di legge, direttive o numeri di normativa che non compaiono in questo file.
+
+Applica tutti e 5 i controlli a ciascun file toccato dal diff/PR, indipendentemente
+dall'ordine — non sono sequenziali, ma verificali tutti prima di concludere.
 
 ---
 
