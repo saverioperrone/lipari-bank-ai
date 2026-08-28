@@ -1,0 +1,23 @@
+{
+  "model": "claude-sonnet-4-6",
+  "permissions": {
+        "allow": [
+            "Read",
+            "Grep",
+            "Glob"
+        ]
+  },
+  "hooks": {
+        "PreToolUse": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ) TOOL_USE $CLAUDE_TOOL_NAME\" >> .claude/audit.log"
+                    }
+                ]
+            }
+        ]
+  }
+}
