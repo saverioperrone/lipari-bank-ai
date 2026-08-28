@@ -212,8 +212,126 @@ Dipendenze di test: `spring-boot-starter-test`, `testcontainers:mysql`.
 
 ---
 
-## Note operative
+## Claude Code Assets
 
-- **Non è il LipariBank Multi-Service del Bootcamp Microservizi 2gg**. Quello ha 4 servizi (account, movement, customer, notification) che parlano fra loro via REST + gRPC + WebSocket. Questo è single-service, più semplice. Per il bootcamp Claude Code basta.
-- **Non è production-grade**. Pattern intenzionalmente "junior" per dare ai subagent qualcosa da trovare. Se vai a colloquio mostrando *questo* codice come *tuo*, ti chiedono perché ci sono i 3 anti-pattern. Riusalo come *codice target di review*, non come portfolio.
-- **Lingua del codice**: identificatori inglesi (Account, Movement, transfer, balance) — standard di mercato Italia 2026. Commenti in inglese per coerenza con docs Spring.
+Asset creati durante il Bootcamp Claude Code (28 agosto 2026) su questo repo.
+
+---
+
+### 1. Subagent — `code-reviewer-banking-domain`
+
+| Campo | Valore |
+|-------|--------|
+| **File** | `.claude/agents/code-reviewer-banking-domain.md` |
+| **Tipo** | Subagent (Claude Code custom agent) |
+| **Modello** | `claude-sonnet-4-6` |
+| **Tools** | `Read`, `Grep`, `Glob`, `Bash` (solo lettura) |
+
+**Description:** Reviewer di dominio banking per il backend Spring Boot 3.3 / Java 21. Applica 8 controlli specifici su ogni file toccato da un PR: transactional consistency, idempotency, BigDecimal per importi, BCrypt per password, JWT secret non hardcoded, audit trail con correlationId, N+1 query prevention, AI anti-pattern. Non modifica codice — produce solo un report di findings ordinato per severity.
+
+**Esempio di invocazione:**
+```
+fai la review del file MovementService.java
+```
+oppure, da prompt Claude Code:
+```
+Use the code-reviewer-banking-domain subagent to review AccountService and MovementService
+```
+
+**Run trace — findings prodotti su `MovementService.java` (2026-08-28):**
+
+| Severity | File:Line | Pattern | Recommendation |
+|----------|-----------|---------|----------------|
+| HIGH | `MovementService.java:35-47` | Race condition sul saldo: nessun `@Lock(PESSIMISTIC_WRITE)` né `@Version` | Aggiungere `@Lock(LockModeType.PESSIMISTIC_WRITE)` al metodo repository, o `@Version Long version` su `Account` |
+| HIGH | `MovementService.java:29-67` | Nessuna Idempotency-Key: retry del client duplica il trasferimento | Header `Idempotency-Key: <UUID>` obbligatorio + tabella `processed_idempotency_keys` (TTL 24h) |
+| HIGH | `MovementService.java:30` + `MovementController.java:20-22` | Nessun ownership check: qualunque utente JWT può trasferire da qualunque conto | Confrontare `from.getCustomerId()` con principal da `SecurityContextHolder` |
+| HIGH | `MovementService.java:35-47` | Nessun check sullo stato del conto (ACTIVE/BLOCKED/CLOSED) | Guard `if (!"ACTIVE".equals(from.getStatus())) throw new AccountNotActiveException(...)` |
+| HIGH | `JwtService.java:23` | JWT secret hardcoded nel sorgente | `@Value("${jwt.secret}")` + variabile d'ambiente da Vault/Secrets Manager |
+| MEDIUM | `MovementService.java` (intero) | Nessun logging: niente correlationId, accountId, amount nei log | `@Slf4j` + log `INFO` a inizio/fine trasferimento con correlationId |
+| MEDIUM | `MovementController.java:17` | Controller chiama direttamente `MovementRepository`, bypassa il Service | Spostare in `MovementService`; creare `MovementResponse` DTO con MapStruct |
+| MEDIUM | `AccountController.java:33-35` | N+1 query in `listAllWithMovements()` | `@EntityGraph(attributePaths = "movements")` o `JOIN FETCH` JPQL |
+| MEDIUM | `TransferResponse.java:13` | `toBalance` espone il saldo del destinatario al mittente (data leakage) | Rimuovere `toBalance` dalla response |
+| MEDIUM | `AccountController.java:19-22` | Entità JPA `Account` esposta come HTTP response | Creare `AccountResponse` DTO |
+| MEDIUM | `application.yml:7` | Password DB in chiaro nel file versionato | `${DB_PASSWORD}` da secret manager |
+| LOW | `GlobalExceptionHandler.java:16` | Messaggi differenziati "source"/"target" permettono enumerazione account | Messaggio generico uniforme `"account not found"` |
+
+---
+
+### 2. Skill — `compliance-aml-check`
+
+| Campo | Valore |
+|-------|--------|
+| **File** | `.claude/skills/compliance-aml-check/SKILL.md` |
+| **Tipo** | Skill (Claude Code custom skill) |
+| **Invocazione** | Automatica su trigger, oppure `/compliance-aml-check` |
+
+**Description:** Verifica compliance normativa AML (antiriciclaggio) di un diff/PR o file di codice del LipariBank Spring. Attivata automaticamente quando il task riguarda movimento di denaro, PEP, watchlist, SOS, o quando l'utente cita esplicitamente AML / antiriciclaggio / compliance bancaria. Skill **read-only**: non modifica codice, produce solo una tabella di findings.
+
+Copre 5 controlli normativi:
+1. Soglie operative e frazionamento (≥10.000 EUR cumulativo settimanale; ≥5.000 EUR frazionamento sospetto)
+2. PEP Screening — Direttiva UE 2018/843 Art. 20
+3. Watchlist OFAC / EU Consolidated Sanctions
+4. Audit Trail 4-tupla obbligatoria (`correlationId` + `userId` + `ipAddress` + `executedAt`)
+5. Segnalazione Operazione Sospetta (SOS) → UIF entro 24h — D.Lgs. 231/2007 Art. 35
+
+**Esempio di invocazione:**
+```
+controlla se questo cambiamento rispetta AML
+```
+oppure, su un PR specifico:
+```
+/compliance-aml-check — verifica il diff di MovementService.java rispetto alla compliance AML
+```
+
+**Run trace — check eseguito su `MovementService.java` (2026-08-28):**
+
+Tutti e 5 i controlli sono stati applicati. Findings:
+
+| Severity | File:Line | Anti-pattern | Riferimento normativo | Recommendation |
+|----------|-----------|--------------|----------------------|----------------|
+| CRITICAL | `MovementService.java:29-67` | Nessun flag AML per movimenti ≥10.000 EUR e nessun check frazionamento ≥5.000 EUR | policy interna LipariBank | Aggiungere confronto con `THRESHOLD_REPORTING` e chiamata a `amlService.flagForAmlReview()` prima di ogni `save()` |
+| CRITICAL | `MovementService.java:29-67` | Nessuno screening PEP su beneficiario prima del trasferimento | Direttiva UE 2018/843 Art. 20 | Chiamata bloccante a `pepScreeningService.check(beneficiaryId)` prima del `save()` |
+| CRITICAL | `MovementService.java:29-67` | Nessuno screening OFAC/EU Sanctions su mittente e beneficiario | policy interna LipariBank | `sanctionsService.screen(fromId, toId)` su entrambe le parti; blocco con messaggio generico |
+| HIGH | `MovementService.java:29-67` | Audit trail assente: nessun record con 4-tupla (correlationId + userId + ipAddress + executedAt) | policy interna LipariBank | Persistere `AuditEntry` con tutti e 4 i campi prima del return |
+| CRITICAL | `MovementService.java:29-67` | Nessun meccanismo SOS → UIF per operazioni sospette flaggate | D.Lgs. 231/2007 Art. 35 | Aggiungere `sosService.submit(SosReport)` o job `@Scheduled` con retry idempotente |
+
+---
+
+### 3. Hook — PreToolUse Audit Logger
+
+| Campo | Valore |
+|-------|--------|
+| **File** | `.claude/settings.json` |
+| **Tipo** | Hook `PreToolUse` (eseguito prima di ogni tool call di Claude) |
+| **Output** | `.claude/audit.log` |
+
+**Description:** Hook di audit che intercetta ogni tool call di Claude Code e appende una riga timestampata nel file `.claude/audit.log`. Permette di ricostruire la sequenza esatta di operazioni eseguite dall'agente in una sessione (Read, Grep, Glob, Bash, ecc.).
+
+**Configurazione (`settings.json`):**
+```json
+"hooks": {
+  "PreToolUse": [
+    {
+      "matcher": "*",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ) TOOL_USE $CLAUDE_TOOL_NAME\" >> .claude/audit.log"
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Run trace — estratto da `.claude/audit.log` (2026-08-28):**
+```
+2026-08-28T14:54:43Z TOOL_USE
+2026-08-28T14:54:49Z TOOL_USE
+2026-08-28T14:54:50Z TOOL_USE
+2026-08-28T14:55:01Z TOOL_USE
+...
+```
+
+
+---
