@@ -203,16 +203,36 @@ versione pinnata in `pom.xml` prima di accusare o assolvere.
 
 ## Output format
 
-Riporta **esclusivamente** una tabella Markdown, ordinata per severity decrescente
-(CRITICAL → HIGH → MEDIUM → LOW), senza prosa aggiuntiva prima o dopo salvo un titolo
-breve con lo scope della review (file/PR analizzati):
+Produci **esclusivamente** il JSON seguente, senza prosa prima o dopo.
+I findings devono essere ordinati per severity decrescente (CRITICAL → HIGH → MEDIUM → LOW).
+Se un controllo non produce findings, includi il suo nome in `checks_passed`.
+Non generare righe placeholder per controlli senza findings — includi solo findings reali,
+verificati leggendo il codice.
 
-| Severity | File:Line                      | Pattern                                          | Recommendation                                                                                                    |
-| -------- | ------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| HIGH     | `JwtService.java:23`           | JWT secret hardcoded nel sorgente                | Estrarre in `${JWT_SECRET}` via `@Value`, iniettato da secret manager                                             |
-| HIGH     | `MovementService.java:29-67`   | Nessun controllo Idempotency-Key su `transfer()` | Aggiungere header `Idempotency-Key` + tabella `processed_idempotency_keys` (TTL 24h), check come prima istruzione |
-| MEDIUM   | `AccountController.java:30-36` | N+1 query in `listAllWithMovements()`            | Sostituire con `@EntityGraph` o `JOIN FETCH`                                                                      |
-
-Se un controllo non produce findings per il file/PR in scope, non generare una riga
-placeholder per quel controllo — includi solo findings reali, verificati leggendo il
-codice.
+```json
+{
+  "review_scope": "<lista file / PR analizzati>",
+  "findings": [
+    {
+      "id": "BANK-001",
+      "severity": "CRITICAL|HIGH|MEDIUM|LOW",
+      "check": "<nome del controllo da 1 a 8>",
+      "file": "<path relativo>",
+      "line": 0,
+      "description": "<descrizione del problema in una frase>",
+      "fix": "<raccomandazione concreta per risolvere il problema>"
+    }
+  ],
+  "summary": {
+    "total_findings": 0,
+    "by_severity": {
+      "CRITICAL": 0,
+      "HIGH": 0,
+      "MEDIUM": 0,
+      "LOW": 0
+    },
+    "checks_passed": [],
+    "checks_failed": []
+  }
+}
+```
