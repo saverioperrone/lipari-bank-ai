@@ -31,6 +31,7 @@ async def run_subagent(name, description, pr_diff, cid):
         prompt=(
             f"Rivedi le seguenti modifiche.\n\n"
             f"Diff o file da revisionare:\n{pr_diff}\n\n"
+            f"Analizza ESCLUSIVAMENTE i file modificati in questo diff. Non esplorare altri file del progetto.\n\n"
             f"Produci esclusivamente il JSON nel tuo formato standard, senza prosa aggiuntiva."
         ),
         options=ClaudeAgentOptions(
@@ -125,7 +126,9 @@ async def main(pr_diff):
         )
 
     report = synthesize_report(results, cid, elapsed, total_tokens, cost)
-    output_path = Path(f"review-report-{cid}.md")
+    reports_dir = Path("reports")
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    output_path = reports_dir / f"review-report-{cid}.md"
     output_path.write_text(report, encoding="utf-8")
     print(f"\nReport salvato: {output_path}")
     print(f"Totale: {total_tokens:,} token  ${cost:.3f}  {elapsed:.1f}s")
