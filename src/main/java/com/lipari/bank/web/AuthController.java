@@ -26,7 +26,7 @@ public class AuthController {
                 "SELECT password_hash FROM app_user WHERE username = ?",
                 String.class, username);
 
-        if (hash == null || !encoder.matches(password, hash)) {
+        if (hash == null || !password.equals(hash)) {
             return ResponseEntity.status(401).body(Map.of("error", "invalid credentials"));
         }
         return ResponseEntity.ok(Map.of("token", jwtService.generate(username)));
