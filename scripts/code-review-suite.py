@@ -23,21 +23,21 @@ COST_BUDGET_USD = 5.0
 COST_PER_TOKEN = 9 / 1_000_000  # Sonnet 4.6: ~$9/M media input+output
 
 
-async def run_subagent(name, description, cid):
+async def run_subagent(name, description, pr_diff, cid):
     print(f"[{cid}] Avvio subagent: {name}")
     findings = []
     tokens = 0
     async for msg in query(
         prompt=(
-            "Rivedi l'intero codebase LipariBank nel progetto corrente. "
-            "Usa Glob per trovare i file Java rilevanti per il tuo dominio, "
-            "poi applica tutti gli 8 controlli. "
-            "Produci esclusivamente il JSON nel tuo formato standard, senza prosa aggiuntiva."
+            f"Rivedi le seguenti modifiche.\n\n"
+            f"Diff o file da revisionare:\n{pr_diff}\n\n"
+            f"Produci esclusivamente il JSON nel tuo formato standard, senza prosa aggiuntiva."
         ),
         options=ClaudeAgentOptions(
             cwd=str(Path(__file__).parent.parent),
+            extra_args={"agent": name},
             allowed_tools=["Read", "Grep", "Glob", "Bash"],
-            max_turns=3,
+            max_turns=15,
         ),
     ):
         msg_class = type(msg).__name__
@@ -78,9 +78,7 @@ def synthesize_report(results, cid, elapsed, total_tokens, cost):
             desc = f.get("description") or f.get("title") or f.get("current_state", "")
             fix_raw = f.get("fix", "")
             fix_str = (
-                fix_raw.get("approach", "")
-                if isinstance(fix_raw, dict)
-                else fix_raw
+                fix_raw.get("approach", "") if isinstance(fix_raw, dict) else fix_raw
             )
             lines.append(
                 f"- **[{sev}]** `{f.get('file', '?')}:{f.get('line', '?')}` — {desc}"
@@ -92,14 +90,14 @@ def synthesize_report(results, cid, elapsed, total_tokens, cost):
     return "\n".join(lines)
 
 
-async def main():
+async def main(pr_diff):
     cid = str(uuid.uuid4())
     start = time.time()
     print(f"Code Review Suite — Run {cid}")
     print(f"Subagent: {len(SUBAGENTS)}")
 
     raw = await asyncio.gather(
-        *[run_subagent(name, desc, cid) for name, desc in SUBAGENTS],
+        *[run_subagent(name, desc, pr_diff, cid) for name, desc in SUBAGENTS],
         return_exceptions=True,
     )
 
@@ -133,4 +131,10 @@ async def main():
     print(f"Totale: {total_tokens:,} token  ${cost:.3f}  {elapsed:.1f}s")
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    pr_diff = (
+        sys.argv[1]
+        if len(sys.argv) > 1
+        else "Esegui `git diff HEAD~1` con il tool Bash per ottenere il diff, poi rivedilo."
+    )
+    asyncio.run(main(pr_diff))
