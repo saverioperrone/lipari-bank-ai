@@ -23,8 +23,8 @@ COST_BUDGET_USD = 5.0
 COST_PER_TOKEN = 9 / 1_000_000  # Sonnet 4.6: ~$9/M media input+output
 
 
-async def run_subagent(name, description, pr_diff, cid):
-    print(f"[{cid}] Avvio subagent: {name}")
+async def run_subagent(name, description, pr_diff, cid, start):
+    print(f"[{cid}] [t+{time.time() - start:6.1f}s] Avvio subagent: {name}")
     findings = []
     tokens = 0
     async for msg in query(
@@ -56,7 +56,7 @@ async def run_subagent(name, description, pr_diff, cid):
             usage = getattr(msg, "usage", {}) or {}
             if isinstance(usage, dict):
                 tokens += usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
-    print(f"[{cid}] Completato {name}: {len(findings)} findings, {tokens} token")
+    print(f"[{cid}] [t+{time.time() - start:6.1f}s] Completato {name}: {len(findings)} findings, {tokens} token")
     return name, description, findings, tokens
 
 
@@ -98,7 +98,7 @@ async def main(pr_diff):
     print(f"Subagent: {len(SUBAGENTS)}")
 
     raw = await asyncio.gather(
-        *[run_subagent(name, desc, pr_diff, cid) for name, desc in SUBAGENTS],
+        *[run_subagent(name, desc, pr_diff, cid, start) for name, desc in SUBAGENTS],
         return_exceptions=True,
     )
 
