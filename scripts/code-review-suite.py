@@ -28,29 +28,33 @@ async def run_subagent(name, description, cid):
     findings = []
     tokens = 0
     async for msg in query(
-        prompt=f'Sei l\'agente {name}. Rivedi il codice nel progetto e restituisci un array JSON di findings:\n[{{"severity": "...", "file": "...", "line": 0, "description": "...", "fix": "..."}}]',
+        prompt=(
+            "Rivedi l'intero codebase LipariBank nel progetto corrente. "
+            "Usa Glob per trovare i file Java rilevanti per il tuo dominio, "
+            "poi applica tutti gli 8 controlli. "
+            "Produci esclusivamente il JSON nel tuo formato standard, senza prosa aggiuntiva."
+        ),
         options=ClaudeAgentOptions(
             cwd=str(Path(__file__).parent.parent),
-            allowed_tools=["Read", "Grep", "Glob"],
+            allowed_tools=["Read", "Grep", "Glob", "Bash"],
+            max_turns=3,
         ),
     ):
-        if getattr(msg, "type", None) == "assistant" and msg.content:
-            text = (
-                msg.content
-                if isinstance(msg.content, str)
-                else "".join(b.text for b in msg.content if hasattr(b, "text"))
-            )
+        msg_class = type(msg).__name__
+        # ResultMessage: contiene il testo finale dell'agente e l'usage aggregato
+        if msg_class == "ResultMessage":
+            result_text = getattr(msg, "result", "") or ""
             try:
-                i, j = text.find("["), text.rfind("]") + 1
+                i, j = result_text.find("{"), result_text.rfind("}") + 1
                 if i >= 0 and j > 0:
-                    findings = json.loads(text[i:j])
+                    parsed = json.loads(result_text[i:j])
+                    if "findings" in parsed:
+                        findings = parsed["findings"]
             except Exception:
                 pass
-        if hasattr(msg, "usage") and msg.usage:
-            tokens += getattr(msg.usage, "total_tokens", 0) or (
-                getattr(msg.usage, "input_tokens", 0)
-                + getattr(msg.usage, "output_tokens", 0)
-            )
+            usage = getattr(msg, "usage", {}) or {}
+            if isinstance(usage, dict):
+                tokens += usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
     print(f"[{cid}] Completato {name}: {len(findings)} findings, {tokens} token")
     return name, description, findings, tokens
 
@@ -71,10 +75,17 @@ def synthesize_report(results, cid, elapsed, total_tokens, cost):
         for f in findings:
             sev = f.get("severity", "?")
             severity_count[sev] = severity_count.get(sev, 0) + 1
-            lines.append(
-                f"- **[{sev}]** `{f.get('file', '?')}:{f.get('line', '?')}` — {f.get('description', '')}"
+            desc = f.get("description") or f.get("title") or f.get("current_state", "")
+            fix_raw = f.get("fix", "")
+            fix_str = (
+                fix_raw.get("approach", "")
+                if isinstance(fix_raw, dict)
+                else fix_raw
             )
-            lines.append(f"  - Fix: {f.get('fix', '')}")
+            lines.append(
+                f"- **[{sev}]** `{f.get('file', '?')}:{f.get('line', '?')}` — {desc}"
+            )
+            lines.append(f"  - Fix: {fix_str}")
     lines.append("\n---\n\n## Riepilogo\n")
     for sev, count in severity_count.items():
         lines.append(f"- {sev}: {count}")
