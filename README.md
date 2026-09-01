@@ -333,5 +333,66 @@ Tutti e 5 i controlli sono stati applicati. Findings:
 ...
 ```
 
+---
+
+### 4. Orchestrator — `code-review-suite.py` (Code Review Suite)
+
+| Campo | Valore |
+|-------|--------|
+| **File** | `scripts/code-review-suite.py` |
+| **Tipo** | Orchestrator multi-agent (Claude Agent SDK) |
+| **Stack** | Python, `claude_agent_sdk` (`query()` + `ClaudeAgentOptions`) |
+| **Subagent orchestrati** | `code-reviewer-banking-domain`, `security-reviewer`, `performance-reviewer`, `rest-contract-reviewer` |
+| **Esecuzione** | `asyncio.gather` — i 4 subagent girano in parallelo, non in sequenza |
+| **Budget tracking** | Token (200.000), tempo (600s), costo ($5) — warning espliciti se superati |
+
+**Description:** Lancia i 4 subagent di review in parallelo su un commit/diff indicato, ciascuno applica i propri controlli di dominio, e sintetizza i findings in un unico report Markdown con severity e riepilogo. Ogni subagent viene caricato con il proprio system prompt reale via `extra_args={"agent": name}` (non un prompt generico) e riceve un vincolo esplicito a limitare l'analisi ai soli file del diff indicato.
+
+**Esempio di invocazione:**
+```bash
+# Riferimento di default: ultimo commit (git diff HEAD~1)
+python scripts/code-review-suite.py
+
+# Commit/hash specifico
+python scripts/code-review-suite.py <commit-hash>
+```
+
+**Run trace — run reale su commit con regressione BCrypt intenzionale (2026-09-01):**
+
+| | |
+|---|---|
+| Durata | 117.1s |
+| Token totali | 15.353 |
+| Costo | $0.138 |
+| Report | `reports/review-report-db07b6f3-398d-4469-8226-3d016c1aa0d7.md` |
+
+| Severity | File:Line | Reviewer | Finding |
+|----------|-----------|----------|---------|
+| CRITICAL | `AuthController.java:29` | code-reviewer-banking-domain | `password.equals(hash)` sostituisce `encoder.matches()` — autenticazione compromessa |
+| CRITICAL | `AuthController.java:29` | security-reviewer | Bypass totale della verifica BCrypt: confronto plaintext password con hash |
+| HIGH | `AuthController.java:29` | rest-contract-reviewer | Sostituzione rompe l'autenticazione e introduce status 500 inatteso |
+| HIGH | `AuthController.java:21` | rest-contract-reviewer | Body `Map<String,String>` senza `@Valid` — campi assenti causano NPE → 500 |
+| MEDIUM | `AuthController.java:25` | performance-reviewer | Query su `app_user.username` senza verifica di index nel diff |
+| MEDIUM | `AuthController.java:20` | performance-reviewer | Metodo `login()` senza `@Transactional(readOnly=true)` |
+| MEDIUM | `AuthController.java:30` | rest-contract-reviewer | Risposta 401 con `Map` proprietaria invece di `ProblemDetail` RFC 7807 |
+| LOW | `AuthController.java:12` | rest-contract-reviewer | Endpoint privo di versione nell'URI |
+| LOW | `AuthController.java:20` | rest-contract-reviewer | Nessuna annotation `@Operation`/`@ApiResponse` |
+
+Tutti e 9 i findings sono scoped correttamente al solo file del diff (`AuthController.java`) — nessun reviewer ha riportato findings fuori scope. Report completo generato da questo run: [`reports/review-report-db07b6f3-398d-4469-8226-3d016c1aa0d7.md`](reports/review-report-db07b6f3-398d-4469-8226-3d016c1aa0d7.md).
+
+---
+
+## Difetti trovati nello starter di un collega (criterio premiale)
+
+Analizzando `starter-collega/` (variante buggy di orchestrator/subagent/hook fornita come materiale di riferimento), abbiamo trovato e corretto nella nostra implementazione:
+
+- **`parte-2/orchestrator.py`**: subagent lanciati sequenzialmente in un for-loop invece che in parallelo → il nostro usa `asyncio.gather(*[...])`.
+- **`parte-3/orchestrator.py`**: `max_turns` non specificato (default 10, review troncate su task complessi) → il nostro imposta `max_turns=15` esplicitamente.
+- **`parte-1/orchestrator.py`**: nessun budget tracking, un agent runaway può bruciare 500K token senza preavviso → il nostro traccia token/tempo/costo con warning espliciti a fine run.
+- **`security-reviewer.md`**: tools includono `Edit, Write` — il reviewer può modificare il codice che sta revisionando → i nostri 4 agent hanno solo `Read, Grep, Glob, Bash`.
+- **`parte-2/code-reviewer.md`**: `tools: ["*"]`, accesso illimitato (incluso `rm`, `git push --force`) → i nostri agent dichiarano esplicitamente solo i tool necessari.
+- **`parte-3/code-reviewer.md`**: `description` troppo generica ("Reviewer di codice"), il routing automatico di Claude Code fallisce → le nostre description sono lunghe e specifiche, con keyword di trigger e criteri di esclusione espliciti.
+- **`settings.json`**: hook `PostToolUse` con comando che termina in `exit 1`, blocca Claude su ogni tool call → il nostro hook (`PreToolUse`) non manipola l'exit code, non blocca nulla.
+- **`SKILL.md`** (compliance-aml-check): `allowed-tools` include `Edit, Write` per una skill che dovrebbe essere di sola verifica → la nostra skill non dichiara `allowed-tools`, nessun privilegio di scrittura.
 
 ---
