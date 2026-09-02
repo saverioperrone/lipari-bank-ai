@@ -468,6 +468,12 @@ Al prompt *"fai la review del file MovementService.java"*, Claude instrada autom
 al subagent `code-reviewer-banking-domain`, che durante l'analisi invoca i tool MCP di
 `finbank-mcp` per verificare i calcoli sul saldo con **dati reali del backend**.
 
+![Routing automatico al subagent e finding consegnati all'interfaccia](screenshots/G3/Screenshot%202026-09-02%20164508.png)
+
+*Vista d'insieme: Claude riconosce il dominio e lancia `code-reviewer-banking-domain` come
+agente in background; a fine run (≈4 min) i 9 finding sono consegnati all'interfaccia via
+`ReportFindings`, ciascuno ancorato a `file:riga`.*
+
 ![Review MovementService — finding CRITICI e ALTI](screenshots/G3/Screenshot%202026-09-02%20162155.png)
 
 *Il subagent produce i finding ordinati per severità. `BANK-001` usa il saldo reale
