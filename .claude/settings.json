@@ -1,23 +1,34 @@
 {
   "model": "claude-sonnet-4-6",
   "permissions": {
-        "allow": [
-            "Read",
-            "Grep",
-            "Glob"
-        ]
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob"
+    ]
   },
   "hooks": {
-        "PreToolUse": [
-            {
-                "matcher": "*",
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": "echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ) TOOL_USE $CLAUDE_TOOL_NAME\" >> .claude/audit.log"
-                    }
-                ]
-            }
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import sys,json,datetime; d=json.load(sys.stdin); print(datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'TOOL_USE',d.get('tool_name',''))\" >> .claude/audit.log 2>/dev/null || true"
+          }
         ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -c \"import sys,json,datetime; d=json.load(sys.stdin); print(datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'TOOL_OK',d.get('tool_name',''))\" >> .claude/audit.log 2>/dev/null || true"
+          }
+        ]
+      }
+    ]
   }
 }
