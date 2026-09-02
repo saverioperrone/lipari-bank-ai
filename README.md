@@ -298,15 +298,21 @@ Tutti e 5 i controlli sono stati applicati. Findings:
 
 ---
 
-### 3. Hook — PreToolUse Audit Logger
+### 3. Hook — Audit Logger (`PreToolUse` + `PostToolUse`)
 
 | Campo | Valore |
 |-------|--------|
 | **File** | `.claude/settings.json` |
-| **Tipo** | Hook `PreToolUse` (eseguito prima di ogni tool call di Claude) |
+| **Tipo** | Hook `PreToolUse` (prima di ogni tool call) + `PostToolUse` (dopo l'esecuzione) |
 | **Output** | `.claude/audit.log` |
 
-**Description:** Hook di audit che intercetta ogni tool call di Claude Code e appende una riga timestampata nel file `.claude/audit.log`. Permette di ricostruire la sequenza esatta di operazioni eseguite dall'agente in una sessione (Read, Grep, Glob, Bash, ecc.).
+**Description:** Hook di audit che intercetta ogni tool call di Claude Code — **incluse quelle dei subagent** — e appende una riga timestampata nel file `.claude/audit.log`. `PreToolUse` registra il **tentativo** (`TOOL_USE`), `PostToolUse` l'**esecuzione riuscita** (`TOOL_OK`): una chiamata che compare come `TOOL_USE` ma non come `TOOL_OK` è stata tentata ma bloccata (es. permesso negato dall'auto-mode). Permette di ricostruire la sequenza esatta di operazioni, e in particolare di **provare in modo deterministico** se un tool MCP è stato realmente eseguito durante una review.
+
+> ⚠️ **Bug corretto in FASE 3.** La versione iniziale (G1) usava
+> `echo "... TOOL_USE $CLAUDE_TOOL_NAME"`, ma `$CLAUDE_TOOL_NAME` non esiste: gli hook di
+> Claude Code ricevono i dati come **JSON su stdin**, non da variabili d'ambiente — perciò il
+> nome del tool risultava sempre vuoto. Corretto estraendo `tool_name` dallo stdin (via
+> `python`, dato che `jq` non è disponibile) e aggiunto `PostToolUse`.
 
 **Configurazione (`settings.json`):**
 ```json
@@ -317,7 +323,18 @@ Tutti e 5 i controlli sono stati applicati. Findings:
       "hooks": [
         {
           "type": "command",
-          "command": "echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ) TOOL_USE $CLAUDE_TOOL_NAME\" >> .claude/audit.log"
+          "command": "python -c \"import sys,json,datetime; d=json.load(sys.stdin); print(datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'TOOL_USE',d.get('tool_name',''))\" >> .claude/audit.log 2>/dev/null || true"
+        }
+      ]
+    }
+  ],
+  "PostToolUse": [
+    {
+      "matcher": "*",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "python -c \"import sys,json,datetime; d=json.load(sys.stdin); print(datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'TOOL_OK',d.get('tool_name',''))\" >> .claude/audit.log 2>/dev/null || true"
         }
       ]
     }
@@ -325,13 +342,13 @@ Tutti e 5 i controlli sono stati applicati. Findings:
 }
 ```
 
-**Run trace — estratto da `.claude/audit.log` (2026-08-28):**
+**Run trace — estratto da `.claude/audit.log` (2026-09-02, review con tool MCP):**
 ```
-2026-08-28T14:54:43Z TOOL_USE
-2026-08-28T14:54:49Z TOOL_USE
-2026-08-28T14:54:50Z TOOL_USE
-2026-08-28T14:55:01Z TOOL_USE
-...
+2026-09-02T14:17:31Z TOOL_USE mcp__finbank-mcp__get_account_balance   ← tentata
+2026-09-02T14:17:33Z TOOL_OK  mcp__finbank-mcp__get_account_balance   ← eseguita con successo
+2026-09-02T14:17:34Z TOOL_USE mcp__finbank-mcp__get_account_balance   ← tentata, nessun TOOL_OK = bloccata
+2026-09-02T14:20:58Z TOOL_USE ReportFindings
+2026-09-02T14:20:59Z TOOL_OK  ReportFindings
 ```
 
 ---
@@ -444,6 +461,52 @@ Security, non corrispondente a `alice123` / `bob123`. Corretto con un changeset 
 che assegna due hash BCrypt reali e distinti, invece di modificare il 005 già applicato (che
 ne romperebbe il checksum Liquibase al riavvio). Gli anti-pattern intenzionali di
 `JwtService` restano intatti: sono l'esca per i subagent reviewer, non un bug da correggere.
+
+#### Esempio run con Claude Code — il subagent invoca i tool MCP (Step 4)
+
+Al prompt *"fai la review del file MovementService.java"*, Claude instrada automaticamente
+al subagent `code-reviewer-banking-domain`, che durante l'analisi invoca i tool MCP di
+`finbank-mcp` per verificare i calcoli sul saldo con **dati reali del backend**.
+
+![Review MovementService — finding CRITICI e ALTI](screenshots/G3/Screenshot%202026-09-02%20162155.png)
+
+*Il subagent produce i finding ordinati per severità. `BANK-001` usa il saldo reale
+(account 1 = 1000 EUR) letto via `get_account_balance` per dimostrare il bug del guard fondi,
+non per ipotizzarlo.*
+
+![Review MovementService — finding MEDI e BASSO](screenshots/G3/Screenshot%202026-09-02%20162208.png)
+
+*Continuazione: idempotency, ledger asimmetrico, audit trail, stato conto, data leakage.*
+
+![Prova deterministica nell'audit.log](screenshots/G3/Screenshot%202026-09-02%20162238.png)
+
+*Prova deterministica dall'hook di audit: `TOOL_USE` + `TOOL_OK mcp__finbank-mcp__get_account_balance`
+= chiamata MCP realmente **eseguita** dentro la review. Una seconda chiamata resta a solo
+`TOOL_USE` (tentata ma bloccata dal permesso auto-mode). Infine `ReportFindings` consegna i
+risultati all'interfaccia. La distinzione `TOOL_USE`/`TOOL_OK` è data dai due hook
+`PreToolUse`/`PostToolUse`.*
+
+---
+
+## Tassonomia degli asset Claude Code
+
+Riepilogo di tutti gli asset prodotti nel bootcamp su questo repo (FASE 1 → 3).
+
+| Asset | Tipo | File path | Quando è attivato | Tool MCP usati |
+|-------|------|-----------|-------------------|----------------|
+| `code-reviewer-banking-domain` | Subagent | `.claude/agents/` | Review codice banking | `simulate_transfer_what_if`, `get_account_balance` |
+| `security-reviewer` | Subagent | `.claude/agents/` | Review codice security | nessuno |
+| `performance-reviewer` | Subagent | `.claude/agents/` | Review codice performance | nessuno |
+| `rest-contract-reviewer` | Subagent | `.claude/agents/` | Review contratto REST | nessuno |
+| `compliance-aml-check` | Skill | `.claude/skills/` | Prompt/diff su temi AML | suggerisce la resource `policy://aml` |
+| Audit logger | Hook `PreToolUse`+`PostToolUse` | `.claude/settings.json` | Ogni tool call di Claude | traccia le chiamate MCP (`TOOL_USE`/`TOOL_OK`) |
+| `code-review-suite.py` | Orchestrator SDK | `scripts/` | CLI standalone | orchestra i 4 subagent |
+| `finbank-mcp` | MCP server | `finbank-mcp/` | Connesso a Claude Code via `.mcp.json` | espone i 3 tool |
+
+**8 asset.** Nota: la bozza della tassonomia nel materiale elencava un asset `/review-pr`
+(slash command) che non esiste nel repo — un refuso del template. Al suo posto è documentato
+l'**Audit logger**, un hook reale (qui esteso a `Pre`+`PostToolUse` per distinguere tool
+tentati ed eseguiti, vedi FASE 3).
 
 ---
 
