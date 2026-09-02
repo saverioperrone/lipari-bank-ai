@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "finbank-mcp": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["./finbank-mcp/server.py"],
+      "env": {
+        "LIPARIBANK_ACCOUNT_SERVICE": "http://localhost:8080",
+        "LIPARIBANK_MOVEMENT_SERVICE": "http://localhost:8080",
+        "LIPARIBANK_USER": "alice",
+        "LIPARIBANK_PASSWORD": "alice123"
+      }
+    }
+  }
+}
