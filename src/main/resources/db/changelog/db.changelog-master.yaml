@@ -1,3 +1,5 @@
 databaseChangeLog:
   - include:
       file: db/changelog/001-base-schema.yaml
+  - include:
+      file: db/changelog/006-fix-user-passwords.yaml
