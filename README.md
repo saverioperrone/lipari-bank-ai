@@ -66,6 +66,7 @@ liparibank-spring-target/
 │   │       ├── application.yml
 │   │       └── db/changelog/
 │   │           ├── 001-base-schema.yaml
+│   │           ├── 006-fix-user-passwords.yaml   ← fix seed password (vedi FASE 3)
 │   │           └── db.changelog-master.yaml
 │   └── test/
 │       └── java/com/lipari/bank/
@@ -379,6 +380,70 @@ python scripts/code-review-suite.py <commit-hash>
 | LOW | `AuthController.java:20` | rest-contract-reviewer | Nessuna annotation `@Operation`/`@ApiResponse` |
 
 Tutti e 9 i findings sono scoped correttamente al solo file del diff (`AuthController.java`) — nessun reviewer ha riportato findings fuori scope. Report completo generato da questo run: [`reports/review-report-db07b6f3-398d-4469-8226-3d016c1aa0d7.md`](reports/review-report-db07b6f3-398d-4469-8226-3d016c1aa0d7.md).
+
+---
+
+### 5. MCP Server — `finbank-mcp` (FASE 3 / G3)
+
+| Campo | Valore |
+|-------|--------|
+| **File** | `finbank-mcp/server.py` |
+| **Tipo** | MCP server stdio (Python, `fastmcp`) |
+| **Transport** | stdio (`mcp.run()`), nessuna porta da esporre |
+| **Registrazione** | `.mcp.json` alla radice del repo (**non** `settings.json` — vedi sotto) |
+| **Espone** | 3 tool, 2 resource (`policy://aml`, `policy://banking-regulation`), 1 prompt (`draft_compliance_report`) |
+
+**Setup:**
+```bash
+pip install fastmcp httpx
+# registrazione in .mcp.json (radice repo); al primo avvio di `claude` va approvato
+# verifica standalone (esce subito, aspetta stdio): python finbank-mcp/server.py
+# verifica via Inspector: npx @modelcontextprotocol/inspector python finbank-mcp/server.py
+```
+
+I 3 tool (`get_account_balance`, `list_recent_movements`, `simulate_transfer_what_if`)
+chiamano gli endpoint REST di questo backend. Gli endpoint `/api/**` sono protetti da
+JWT, quindi il server fa login su `/api/auth/login` e usa il Bearer token (refresh
+automatico su token scaduto).
+
+**Run trace — via Claude Code (2026-09-02):**
+
+| Prompt | Tool chiamato | Esito |
+|--------|---------------|-------|
+| *"Dimmi il saldo dell'account 1"* | `get_account_balance(1)` | `balance: 1000.00 EUR`, IBAN `IT60X…123456`, status ACTIVE |
+| *"Cosa succede se l'account 1 trasferisse 200 EUR all'account 2?"* | `simulate_transfer_what_if(1, 2, 200)` | `would_succeed: true`, source 1000 → 800, target 500 → 700, fees 0 |
+
+#### Scostamenti dal materiale — verificati e adattati
+
+Il server e i test dello Step 3 non giravano out-of-the-box. Tre disallineamenti del
+materiale G3, verificati sul repo reale e corretti (il ragionamento vale più
+dell'esercizio, al Mock Interview):
+
+1. **Registrazione MCP — `.mcp.json`, non `settings.json`.** Il materiale G3 diceva di
+   aggiungere `mcpServers` a `.claude/settings.json`. Nella versione attuale di Claude
+   Code (2.1.258) `settings.json` **non** supporta la chiave `mcpServers`: gli MCP server
+   di progetto vanno in `.mcp.json` alla radice del repo. Verificato con `claude mcp list`
+   (il server appare solo dopo aver spostato la definizione in `.mcp.json`). Il materiale
+   e il quiz G3 sono disallineati su questo punto — confermato dall'autore del corso.
+
+2. **Porte — server multi-service puntato al single-service.** `server.py` nasce contro la
+   versione multi-service del LipariBank (account e movement su servizi/porte distinti,
+   8082/8083). Contro lo Spring single-service del bootcamp gli URL sono esternalizzati in
+   `LIPARIBANK_ACCOUNT_SERVICE` / `LIPARIBANK_MOVEMENT_SERVICE`, entrambi → `http://localhost:8080`.
+   Nessuna modifica di logica, solo config.
+
+3. **Account 42/7 → 1/2.** Il testo dell'esercizio usava `get_account_balance(42)` e
+   `simulate_transfer_what_if(42, 7, …)`: quei numeri sono rimasti da un template. Il DB
+   seed ha **solo account 1 (Alice, 1000 EUR) e 2 (Bob, 500 EUR)**, mai stati 42 e 7.
+   Verificato via query diretta su MySQL, i test sono stati adattati a 1 e 2.
+
+Inoltre, per far autenticare i tool serviva sbloccare il login: il seed (`005-seed-demo-data`)
+assegnava ad alice e bob lo **stesso** `password_hash` — il valore d'esempio della doc Spring
+Security, non corrispondente a `alice123` / `bob123`. Corretto con un changeset **nuovo**
+([`006-fix-user-passwords.yaml`](src/main/resources/db/changelog/006-fix-user-passwords.yaml))
+che assegna due hash BCrypt reali e distinti, invece di modificare il 005 già applicato (che
+ne romperebbe il checksum Liquibase al riavvio). Gli anti-pattern intenzionali di
+`JwtService` restano intatti: sono l'esca per i subagent reviewer, non un bug da correggere.
 
 ---
 
